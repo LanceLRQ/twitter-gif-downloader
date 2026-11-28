@@ -87,6 +87,27 @@ func TestSizeWarning(t *testing.T) {
 	}
 }
 
+func TestSavedSize(t *testing.T) {
+	for _, tc := range []struct {
+		size int64
+		want string
+	}{
+		{999, "999 B"},
+		{1024, "1.00 KB"},
+		{413750, "404.05 KB"},
+		{1048576, "1.00 MB"},
+		{1048577, "1.00 MB"},
+		{1572864, "1.50 MB"},
+	} {
+		for _, lang := range []language{english, chinese} {
+			want := fmt.Sprintf("%s (%d %s)", tc.want, tc.size, lang.text("bytes", "字节"))
+			if got := lang.formatSize(tc.size); got != want {
+				t.Errorf("formatSize(%d) = %q, want %q", tc.size, got, want)
+			}
+		}
+	}
+}
+
 func TestSetupMissingReportsBoth(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	var stdout, stderr bytes.Buffer
@@ -127,7 +148,8 @@ func TestLocalVideo(t *testing.T) {
 	if frames.Config.Width != 240 || frames.Config.Height != 135 || len(frames.Image) != 10 || frames.Delay[0] != 10 {
 		t.Fatalf("GIF: %dx%d, %d frames, delays %v", frames.Config.Width, frames.Config.Height, len(frames.Image), frames.Delay)
 	}
-	if strings.TrimSpace(stdout.String()) != target || !strings.Contains(stderr.String(), fmt.Sprint(len(data))) {
+	saved := "已保存，共 " + chinese.formatSize(int64(len(data)))
+	if strings.TrimSpace(stdout.String()) != target || !strings.Contains(stderr.String(), saved) {
 		t.Fatalf("stdout=%q stderr=%q", &stdout, &stderr)
 	}
 	log := stderr.String()

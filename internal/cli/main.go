@@ -70,7 +70,7 @@ func (c command) run(ctx context.Context, args []string, stdout, stderr io.Write
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(p.out, c.text("Saved %d bytes\n", "已保存，共 %d 字节\n"), size)
+	fmt.Fprintf(p.out, c.text("Saved %s\n", "已保存，共 %s\n"), c.formatSize(size))
 	opts.warnSize(stderr, size)
 	_, err = fmt.Fprintln(stdout, path)
 	return err
@@ -158,12 +158,25 @@ func (l language) parseSize(value string) (int64, error) {
 	return n * unit, nil
 }
 
+func (l language) formatSize(size int64) string {
+	var display string
+	switch {
+	case size >= 1<<20:
+		display = fmt.Sprintf("%.2f MB", float64(size)/(1<<20))
+	case size >= 1<<10:
+		display = fmt.Sprintf("%.2f KB", float64(size)/(1<<10))
+	default:
+		display = fmt.Sprintf("%d B", size)
+	}
+	return fmt.Sprintf(l.text("%s (%d bytes)", "%s (%d 字节)"), display, size)
+}
+
 func (opts options) warnSize(w io.Writer, size int64) {
 	if size > opts.maxSize {
 		label := opts.text("WeChat sticker guideline", "微信表情建议值")
 		if opts.customSize {
 			label = opts.text("custom size limit", "自定义提醒值")
 		}
-		fmt.Fprintf(w, opts.text("Warning: saved GIF is %d bytes, above the %s of %d bytes. Try --preset small or lower --fps or --width and use a new filename.\n", "提醒：GIF 已保存。文件大小为 %d 字节，超过%s %d 字节。可尝试 --preset small，或调低 --fps、--width 后换名重试。\n"), size, label, opts.maxSize)
+		fmt.Fprintf(w, opts.text("Warning: saved GIF is %s, above the %s of %s. Try --preset small or lower --fps or --width and use a new filename.\n", "提醒：GIF 已保存。文件大小为 %s，超过%s %s。可尝试 --preset small，或调低 --fps、--width 后换名重试。\n"), opts.formatSize(size), label, opts.formatSize(opts.maxSize))
 	}
 }
