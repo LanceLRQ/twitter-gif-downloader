@@ -1,0 +1,140 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image/gif"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSizeUnits(t *testing.T) {
+	for input, want := range map[string]int64{
+		"1": 1, "7b": 7, "1000000": 1000000, "1048576": 1048576,
+		"1k": 1024, "1K": 1024, "1kb": 1024, "1KB": 1024, "512kB": 524288,
+		"1m": 1048576, "1M": 1048576, "1MB": 1048576, "1mb": 1048576,
+		"9223372036854775807": math.MaxInt64,
+	} {
+		got, err := parseSize(input)
+		if err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d, %v; want %d", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"", "0", "-1", "+1", "1.5M", "1G", "1gb", "MB", "1 MiB", "9223372036854775808", "9007199254740992KB"} {
+		if _, err := parseSize(input); err == nil {
+			t.Errorf("accepted invalid size %q", input)
+		}
+	}
+}
+
+func TestPresetOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		flags      []string
+		fps, width int
+	}{
+		{nil, 10, 240},
+		{[]string{"--preset", "small"}, 8, 160},
+		{[]string{"--preset", "smooth"}, 15, 480},
+		{[]string{"--width", "320", "--preset", "smooth"}, 15, 320},
+		{[]string{"--preset", "small", "--fps", "12"}, 12, 160},
+	} {
+		got, err := parseOptions(append(tc.flags, "https://example.org/video"))
+		if err != nil || got.fps != tc.fps || got.width != tc.width {
+			t.Errorf("flags %v: got %+v, %v", tc.flags, got, err)
+		}
+	}
+	for _, args := range [][]string{
+		{}, {"file:///video"}, {"https://"}, {"--fps", "0"}, {"--width", "-1"}, {"--preset", "other"}, {"--max-size", "1G"},
+	} {
+		if len(args) > 0 && strings.HasPrefix(args[0], "--") {
+			args = append(args, "https://example.org/video")
+		}
+		if _, err := parseOptions(args); err == nil {
+			t.Errorf("accepted invalid args %v", args)
+		}
+	}
+}
+
+func TestSizeWarning(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		for _, size := range []int64{1048575, 1048576, 1048577} {
+			var output bytes.Buffer
+			opts := options{maxSize: 1048576, customSize: custom}
+			opts.warnSize(&output, size)
+			if size <= 1048576 {
+				if output.Len() != 0 {
+					t.Errorf("unexpected warning at %d: %s", size, &output)
+				}
+				continue
+			}
+			label := "微信表情建议值"
+			if custom {
+				label = "自定义提醒值"
+			}
+			for _, part := range []string{label, "1048576", "1048577"} {
+				if !strings.Contains(output.String(), part) {
+					t.Errorf("missing %q in %q", part, output.String())
+				}
+			}
+		}
+	}
+}
+
+func TestSetupMissingReportsBoth(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var stdout, stderr bytes.Buffer
+	err := run(context.Background(), []string{"setup"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(stderr.String(), "yt-dlp") || !strings.Contains(stderr.String(), "ffmpeg") {
+		t.Fatalf("missing dependencies: %v, %s", err, &stderr)
+	}
+}
+
+func TestLocalVideo(t *testing.T) {
+	for _, tool := range []string{"yt-dlp", "ffmpeg"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s unavailable", tool)
+		}
+	}
+	dir := t.TempDir()
+	video := filepath.Join(dir, "sample.mp4")
+	out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1", "-c:v", "mpeg4", video).CombinedOutput()
+	if err != nil {
+		t.Fatalf("fixture: %v, %s", err, out)
+	}
+	server := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer server.Close()
+	url := server.URL + "/sample.mp4"
+	target := filepath.Join(dir, "小猫 v2.1.GIF")
+	var stdout, stderr bytes.Buffer
+	if err := run(context.Background(), []string{"--max-size", "1", url, target}, &stdout, &stderr); err != nil {
+		t.Fatalf("convert: %v, %s", err, &stderr)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, err := gif.DecodeAll(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frames.Config.Width != 240 || frames.Config.Height != 135 || len(frames.Image) != 10 || frames.Delay[0] != 10 {
+		t.Fatalf("GIF: %dx%d, %d frames, delays %v", frames.Config.Width, frames.Config.Height, len(frames.Image), frames.Delay)
+	}
+	if strings.TrimSpace(stdout.String()) != target || !strings.Contains(stderr.String(), fmt.Sprint(len(data))) {
+		t.Fatalf("stdout=%q stderr=%q", &stdout, &stderr)
+	}
+	if err := run(context.Background(), []string{url, target}, &stdout, &stderr); err == nil {
+		t.Fatal("overwrote existing target")
+	}
+	after, err := os.ReadFile(target)
+	if err != nil || !bytes.Equal(data, after) {
+		t.Fatal("existing GIF changed")
+	}
+}
