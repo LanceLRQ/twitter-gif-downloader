@@ -2,7 +2,6 @@ name: Build and release
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
 
 permissions:
@@ -41,26 +40,27 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: |
-          mkdir dist
+          dist="$RUNNER_TEMP/dist"
+          mkdir "$dist"
           for os in darwin linux windows; do
             for arch in amd64 arm64; do
               out="$RUNNER_TEMP/tgd-$os-$arch"
               mkdir -p "$out"
               GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$out/" ./cmd/...
               if [ "$os" = windows ]; then
-                zip -j "dist/tgd-$os-$arch.zip" "$out/tgd.exe" "$out/xgd.exe"
+                zip -j "$dist/tgd-$os-$arch.zip" "$out/tgd.exe" "$out/xgd.exe"
               else
-                tar -czf "dist/tgd-$os-$arch.tar.gz" -C "$out" tgd xgd
+                tar -czf "$dist/tgd-$os-$arch.tar.gz" -C "$out" tgd xgd
               fi
             done
           done
-          cd dist
+          cd "$dist"
           sha256sum *.tar.gz *.zip > SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
-          path: dist/
+          path: ${{ runner.temp }}/dist/
           if-no-files-found: error
 
   release:
