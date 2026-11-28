@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -22,13 +22,13 @@ func TestSizeUnits(t *testing.T) {
 		"1m": 1048576, "1M": 1048576, "1MB": 1048576, "1mb": 1048576,
 		"9223372036854775807": math.MaxInt64,
 	} {
-		got, err := parseSize(input)
+		got, err := chinese.parseSize(input)
 		if err != nil || got != want {
 			t.Errorf("parseSize(%q) = %d, %v; want %d", input, got, err, want)
 		}
 	}
 	for _, input := range []string{"", "0", "-1", "+1", "1.5M", "1G", "1gb", "MB", "1 MiB", "9223372036854775808", "9007199254740992KB"} {
-		if _, err := parseSize(input); err == nil {
+		if _, err := chinese.parseSize(input); err == nil {
 			t.Errorf("accepted invalid size %q", input)
 		}
 	}
@@ -45,7 +45,7 @@ func TestPresetOverrides(t *testing.T) {
 		{[]string{"--width", "320", "--preset", "smooth"}, 15, 320},
 		{[]string{"--preset", "small", "--fps", "12"}, 12, 160},
 	} {
-		got, err := parseOptions(append(tc.flags, "https://example.org/video"))
+		got, err := chinese.parseOptions(append(tc.flags, "https://example.org/video"))
 		if err != nil || got.fps != tc.fps || got.width != tc.width {
 			t.Errorf("flags %v: got %+v, %v", tc.flags, got, err)
 		}
@@ -56,7 +56,7 @@ func TestPresetOverrides(t *testing.T) {
 		if len(args) > 0 && strings.HasPrefix(args[0], "--") {
 			args = append(args, "https://example.org/video")
 		}
-		if _, err := parseOptions(args); err == nil {
+		if _, err := chinese.parseOptions(args); err == nil {
 			t.Errorf("accepted invalid args %v", args)
 		}
 	}
@@ -66,7 +66,7 @@ func TestSizeWarning(t *testing.T) {
 	for _, custom := range []bool{false, true} {
 		for _, size := range []int64{1048575, 1048576, 1048577} {
 			var output bytes.Buffer
-			opts := options{maxSize: 1048576, customSize: custom}
+			opts := options{language: chinese, maxSize: 1048576, customSize: custom}
 			opts.warnSize(&output, size)
 			if size <= 1048576 {
 				if output.Len() != 0 {
@@ -90,7 +90,7 @@ func TestSizeWarning(t *testing.T) {
 func TestSetupMissingReportsBoth(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	var stdout, stderr bytes.Buffer
-	err := run(context.Background(), []string{"setup"}, &stdout, &stderr)
+	err := (command{"tgd", chinese}).run(context.Background(), []string{"setup"}, &stdout, &stderr)
 	if err == nil || !strings.Contains(stderr.String(), "yt-dlp") || !strings.Contains(stderr.String(), "ffmpeg") {
 		t.Fatalf("missing dependencies: %v, %s", err, &stderr)
 	}
@@ -113,7 +113,7 @@ func TestLocalVideo(t *testing.T) {
 	url := server.URL + "/sample.mp4"
 	target := filepath.Join(dir, "小猫 v2.1.GIF")
 	var stdout, stderr bytes.Buffer
-	if err := run(context.Background(), []string{"--max-size", "1", url, target}, &stdout, &stderr); err != nil {
+	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--max-size", "1", url, target}, &stdout, &stderr); err != nil {
 		t.Fatalf("convert: %v, %s", err, &stderr)
 	}
 	data, err := os.ReadFile(target)
@@ -144,13 +144,13 @@ func TestLocalVideo(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	quietTarget := filepath.Join(dir, "quiet.gif")
-	if err := run(context.Background(), []string{"--quiet", "--max-size", "1", url, quietTarget}, &stdout, &stderr); err != nil {
+	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--quiet", "--max-size", "1", url, quietTarget}, &stdout, &stderr); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(stderr.String(), "[1/4]") || !strings.Contains(stderr.String(), "自定义提醒值") || strings.TrimSpace(stdout.String()) != quietTarget {
 		t.Fatalf("quiet: stdout=%q stderr=%q", &stdout, &stderr)
 	}
-	if err := run(context.Background(), []string{url, target}, &stdout, &stderr); err == nil {
+	if err := (command{"tgd", chinese}).run(context.Background(), []string{url, target}, &stdout, &stderr); err == nil {
 		t.Fatal("overwrote existing target")
 	}
 	after, err := os.ReadFile(target)

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-func checkTools(ctx context.Context, stdout, stderr io.Writer) error {
+func (l language) checkTools(ctx context.Context, stdout, stderr io.Writer) error {
 	ready := true
 	for _, tool := range []struct{ name, versionFlag, installURL string }{
 		{"yt-dlp", "--version", "https://github.com/yt-dlp/yt-dlp/wiki/Installation"},
@@ -18,13 +18,13 @@ func checkTools(ctx context.Context, stdout, stderr io.Writer) error {
 	} {
 		path, err := exec.LookPath(tool.name)
 		if err != nil {
-			fmt.Fprintf(stderr, "缺少 %s。安装方式：%s\n", tool.name, installHint(tool.name, tool.installURL))
+			fmt.Fprintf(stderr, l.text("Missing %s. Install it with: %s\n", "缺少 %s。安装方式：%s\n"), tool.name, installHint(tool.name, tool.installURL))
 			ready = false
 			continue
 		}
 		output, err := exec.CommandContext(ctx, path, tool.versionFlag).CombinedOutput()
 		if err != nil {
-			fmt.Fprintf(stderr, "%s 版本检查失败 (%s)：%v %s\n", tool.name, path, err, strings.TrimSpace(string(output)))
+			fmt.Fprintf(stderr, l.text("Could not check %s version (%s): %v %s\n", "%s 版本检查失败 (%s)：%v %s\n"), tool.name, path, err, strings.TrimSpace(string(output)))
 			ready = false
 			continue
 		}
@@ -32,7 +32,7 @@ func checkTools(ctx context.Context, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "%s  %s  %s\n", tool.name, path, strings.TrimSpace(line))
 	}
 	if !ready {
-		return errors.New("依赖检查未通过")
+		return errors.New(l.text("dependency check failed", "依赖检查未通过"))
 	}
 	return nil
 }
