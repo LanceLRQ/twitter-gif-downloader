@@ -1,0 +1,85 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install tools for the conversion test
+        run: |
+          if ! command -v ffmpeg; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          python3 -m venv "$RUNNER_TEMP/tgd-tools"
+          "$RUNNER_TEMP/tgd-tools/bin/pip" install yt-dlp
+          echo "$RUNNER_TEMP/tgd-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        run: |
+          yt-dlp --version
+          ffmpeg -version
+          go vet ./...
+          go test -race -count=1 -v ./...
+
+      - name: Build and package tgd and xgd
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir dist
+          for os in darwin linux windows; do
+            for arch in amd64 arm64; do
+              out="$RUNNER_TEMP/tgd-$os-$arch"
+              mkdir -p "$out"
+              GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$out/" ./cmd/...
+              if [ "$os" = windows ]; then
+                zip -j "dist/tgd-$os-$arch.zip" "$out/tgd.exe" "$out/xgd.exe"
+              else
+                tar -czf "dist/tgd-$os-$arch.tar.gz" -C "$out" tgd xgd
+              fi
+            done
+          done
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --generate-notes \
+            --notes 'Each archive contains both tgd and xgd. Extract the archive for your system, then run tgd setup to check yt-dlp and FFmpeg.'
