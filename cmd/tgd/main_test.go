@@ -130,6 +130,26 @@ func TestLocalVideo(t *testing.T) {
 	if strings.TrimSpace(stdout.String()) != target || !strings.Contains(stderr.String(), fmt.Sprint(len(data))) {
 		t.Fatalf("stdout=%q stderr=%q", &stdout, &stderr)
 	}
+	log := stderr.String()
+	for _, step := range []string{"default", "10 fps", "240 px", "1 字节", "[1/4]", "[2/4]", "[3/4]", "[4/4]", "已保存"} {
+		before, after, ok := strings.Cut(log, step)
+		if !ok {
+			t.Fatalf("missing or out-of-order %q after %q", step, before)
+		}
+		log = after
+	}
+	if strings.Contains(stderr.String(), "\r") {
+		t.Fatal("redirected progress contains terminal redraws")
+	}
+	stdout.Reset()
+	stderr.Reset()
+	quietTarget := filepath.Join(dir, "quiet.gif")
+	if err := run(context.Background(), []string{"--quiet", "--max-size", "1", url, quietTarget}, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stderr.String(), "[1/4]") || !strings.Contains(stderr.String(), "自定义提醒值") || strings.TrimSpace(stdout.String()) != quietTarget {
+		t.Fatalf("quiet: stdout=%q stderr=%q", &stdout, &stderr)
+	}
 	if err := run(context.Background(), []string{url, target}, &stdout, &stderr); err == nil {
 		t.Fatal("overwrote existing target")
 	}

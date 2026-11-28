@@ -24,12 +24,15 @@ const usage = `用法：
   --max-size SIZE  超过此大小时提醒，默认 1 MB。纯数字按字节，支持 B、K/KB、M/MB，
                    大小写均可，按 1024 进位。例如 512k、1MB、1048576。
   --help           显示帮助
+  --quiet          隐藏运行参数和进度，保留错误和大小提醒
 
 省略文件名时沿用下载文件名，扩展名改为 .gif。同名文件会保留。
 `
 
 type options struct {
 	url, name  string
+	preset     string
+	quiet      bool
 	fps, width int
 	maxSize    int64
 	customSize bool
@@ -60,13 +63,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	p := newProgress(stderr, opts.quiet)
+	fmt.Fprintf(p.out, "预设 %s · %d fps · 宽 %d px · 提醒值 %d 字节\n", opts.preset, opts.fps, opts.width, opts.maxSize)
+	fmt.Fprintln(p.out, "[1/4] 检查依赖")
 	if err := checkTools(ctx, io.Discard, stderr); err != nil {
 		return err
 	}
-	path, size, err := convert(ctx, opts, stderr)
+	path, size, err := convert(ctx, opts, stderr, p)
 	if err != nil {
 		return err
 	}
+	fmt.Fprintf(p.out, "已保存，共 %d 字节\n", size)
 	opts.warnSize(stderr, size)
 	_, err = fmt.Fprintln(stdout, path)
 	return err
@@ -76,7 +83,8 @@ func parseOptions(args []string) (options, error) {
 	opts := options{maxSize: 1 << 20}
 	flags := flag.NewFlagSet("tgd", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	preset := flags.String("preset", "default", "")
+	flags.StringVar(&opts.preset, "preset", "default", "")
+	flags.BoolVar(&opts.quiet, "quiet", false, "")
 	fps := flags.Int("fps", 0, "")
 	width := flags.Int("width", 0, "")
 	flags.Func("max-size", "", func(value string) error {
@@ -88,7 +96,7 @@ func parseOptions(args []string) (options, error) {
 	if err := flags.Parse(args); err != nil {
 		return opts, err
 	}
-	switch *preset {
+	switch opts.preset {
 	case "default":
 		opts.fps, opts.width = 10, 240
 	case "small":
@@ -96,7 +104,7 @@ func parseOptions(args []string) (options, error) {
 	case "smooth":
 		opts.fps, opts.width = 15, 480
 	default:
-		return opts, fmt.Errorf("未知预设 %q，可用 default、small 或 smooth", *preset)
+		return opts, fmt.Errorf("未知预设 %q，可用 default、small 或 smooth", opts.preset)
 	}
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
