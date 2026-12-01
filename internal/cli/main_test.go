@@ -39,11 +39,15 @@ func TestPresetOverrides(t *testing.T) {
 		flags      []string
 		fps, width int
 	}{
-		{nil, 10, 240},
-		{[]string{"--preset", "small"}, 8, 160},
-		{[]string{"--preset", "smooth"}, 15, 480},
-		{[]string{"--width", "320", "--preset", "smooth"}, 15, 320},
-		{[]string{"--preset", "small", "--fps", "12"}, 12, 160},
+		{nil, 15, 360},
+		{[]string{"--preset", "default"}, 15, 360},
+		{[]string{"--preset", "small"}, 15, 240},
+		{[]string{"--preset", "large"}, 15, 480},
+		{[]string{"-p", "small"}, 15, 240},
+		{[]string{"--preset", "small", "-p", "large"}, 15, 480},
+		{[]string{"--width", "320", "--preset", "large"}, 15, 320},
+		{[]string{"--size", "320", "--preset", "large"}, 15, 320},
+		{[]string{"-p", "large", "--size", "240", "--fps", "10"}, 10, 240},
 	} {
 		got, err := chinese.parseOptions(append(tc.flags, "https://example.org/video"))
 		if err != nil || got.fps != tc.fps || got.width != tc.width {
@@ -51,7 +55,8 @@ func TestPresetOverrides(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{}, {"file:///video"}, {"https://"}, {"--fps", "0"}, {"--width", "-1"}, {"--preset", "other"}, {"--max-size", "1G"},
+		{}, {"file:///video"}, {"https://"}, {"--fps", "9"}, {"--width", "239"}, {"--size", "239"},
+		{"--preset", "smooth"}, {"--max-file-size", "1G"}, {"--max-size", "512K"},
 	} {
 		if len(args) > 0 && strings.HasPrefix(args[0], "--") {
 			args = append(args, "https://example.org/video")
@@ -134,7 +139,7 @@ func TestLocalVideo(t *testing.T) {
 	url := server.URL + "/sample.mp4"
 	target := filepath.Join(dir, "小猫 v2.1.GIF")
 	var stdout, stderr bytes.Buffer
-	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--max-size", "1", url, target}, &stdout, &stderr); err != nil {
+	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--max-file-size", "1", url, target}, &stdout, &stderr); err != nil {
 		t.Fatalf("convert: %v, %s", err, &stderr)
 	}
 	data, err := os.ReadFile(target)
@@ -145,7 +150,7 @@ func TestLocalVideo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if frames.Config.Width != 240 || frames.Config.Height != 135 || len(frames.Image) != 10 || frames.Delay[0] != 10 {
+	if frames.Config.Width != 360 || frames.Config.Height != 203 || len(frames.Image) != 15 {
 		t.Fatalf("GIF: %dx%d, %d frames, delays %v", frames.Config.Width, frames.Config.Height, len(frames.Image), frames.Delay)
 	}
 	saved := "已保存，共 " + chinese.formatSize(int64(len(data)))
@@ -153,7 +158,7 @@ func TestLocalVideo(t *testing.T) {
 		t.Fatalf("stdout=%q stderr=%q", &stdout, &stderr)
 	}
 	log := stderr.String()
-	for _, step := range []string{"default", "10 fps", "240 px", "1 字节", "[1/4]", "[2/4]", "[3/4]", "[4/4]", "已保存"} {
+	for _, step := range []string{"default", "15 fps", "360 px", "1 字节", "[1/4]", "[2/4]", "[3/4]", "[4/4]", "已保存"} {
 		before, after, ok := strings.Cut(log, step)
 		if !ok {
 			t.Fatalf("missing or out-of-order %q after %q", step, before)
@@ -166,11 +171,22 @@ func TestLocalVideo(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	quietTarget := filepath.Join(dir, "quiet.gif")
-	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--quiet", "--max-size", "1", url, quietTarget}, &stdout, &stderr); err != nil {
+	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--quiet", "-p", "large", "--size", "320", "--fps", "10", "--max-file-size", "1K", url, quietTarget}, &stdout, &stderr); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stderr.String(), "[1/4]") || !strings.Contains(stderr.String(), "自定义提醒值") || strings.TrimSpace(stdout.String()) != quietTarget {
+	if strings.Contains(stderr.String(), "[1/4]") || !strings.Contains(stderr.String(), "自定义提醒值 "+chinese.formatSize(1024)) || strings.TrimSpace(stdout.String()) != quietTarget {
 		t.Fatalf("quiet: stdout=%q stderr=%q", &stdout, &stderr)
+	}
+	dataOverride, err := os.ReadFile(quietTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	framesOverride, err := gif.DecodeAll(bytes.NewReader(dataOverride))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if framesOverride.Config.Width != 320 || framesOverride.Config.Height != 180 || len(framesOverride.Image) != 10 {
+		t.Fatalf("GIF with overrides: %dx%d, %d frames", framesOverride.Config.Width, framesOverride.Config.Height, len(framesOverride.Image))
 	}
 	if err := (command{"tgd", chinese}).run(context.Background(), []string{url, target}, &stdout, &stderr); err == nil {
 		t.Fatal("overwrote existing target")

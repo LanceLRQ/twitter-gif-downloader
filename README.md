@@ -2,7 +2,7 @@
 
 English · [简体中文](README_zh.md)
 
-Turn a video link into a GIF for sharing in a chat. `tgd` downloads the video with yt-dlp and converts it with FFmpeg. The default is 10 frames per second at 240 pixels wide. `xgd` is another name for the same command.
+Turn a video link into a GIF for sharing in a chat. `tgd` downloads the video with yt-dlp and converts it with FFmpeg. The default is 15 frames per second at 360 pixels wide. `xgd` is another name for the same command.
 
 ## Install
 
@@ -30,20 +30,20 @@ Replace `"$URL"` with a single video link. Put options before the URL and the op
 ```sh
 tgd "$URL"                            # Use the downloaded video's name
 xgd "$URL" cat                        # Save cat.gif in the current directory
-tgd --preset small "$URL" cat-small
-tgd --fps 12 --width 320 "$URL" cat-320.gif
-tgd --max-size 512kb "$URL" cat-sticker
+tgd -p small "$URL" cat-small
+tgd --fps 12 --size 320 "$URL" cat-320.gif
+tgd --max-file-size 512kb "$URL" cat-sticker
 ```
 
 You can supply a path to an existing directory, such as `clips/cat.gif`. If the output file already exists, choose another name. Each conversion uses its own temporary download directory.
 
 | Preset | Frames per second | Width |
 | --- | ---: | ---: |
-| `default` | 10 | 240 px |
-| `small` | 8 | 160 px |
-| `smooth` | 15 | 480 px |
+| `small` | 15 | 240 px |
+| `default` | 15 | 360 px |
+| `large` | 15 | 480 px |
 
-`--fps` and `--width` each override one preset value. The height follows the video's aspect ratio.
+Use `-p` or `--preset` to select a preset. `--fps` overrides the frame rate (minimum 10 fps), and `--size` or `--width` overrides the width in pixels (minimum 240 px). The height follows the video's aspect ratio.
 
 ### Progress and help
 
@@ -55,13 +55,13 @@ Progress goes to standard error. Redirecting it to a file gives you the steps wi
 gif_path=$(tgd --quiet "$URL")
 ```
 
-Run `tgd help`, `xgd --help` or either command with no arguments to see usage. An incomplete command such as `tgd --width 320` prints help and exits with an error. Chinese locales get Simplified Chinese help and status messages. Other locales get English.
+Run `tgd help`, `xgd --help` or either command with no arguments to see usage. An incomplete command such as `tgd --size 320` prints help and exits with an error. Chinese locales get Simplified Chinese help and status messages. Other locales get English.
 
 ## GIF size warnings
 
 The default warning threshold for a WeChat sticker is 1 MB. Whether a GIF can be sent depends on the client. If the GIF exceeds the threshold, `tgd` prints a warning, keeps the file and exits successfully. A file exactly at the threshold passes. [Background on the default](docs/superpowers/specs/2026-11-28-tgd-cli-design.md#微信表情大小提醒)
 
-| `--max-size` | Bytes |
+| `--max-file-size` | Bytes |
 | --- | ---: |
 | `1k`, `1K`, `1kb`, `1KB` | 1024 |
 | `1m`, `1M`, `1mb`, `1MB` | 1048576 |

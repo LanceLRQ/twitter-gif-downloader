@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-把视频链接转成 GIF，方便在微信里发表情。`tgd` 用 yt-dlp 下载视频，再用 FFmpeg 转码。默认每秒 10 帧、宽 240 像素。`xgd` 是同一个工具的另一个命令名。
+把视频链接转成 GIF，方便在微信里发表情。`tgd` 用 yt-dlp 下载视频，再用 FFmpeg 转码。默认每秒 15 帧、宽 360 像素。`xgd` 是同一个工具的另一个命令名。
 
 ## 安装
 
@@ -30,20 +30,20 @@ go install github.com/LanceLRQ/twitter-gif-downloader/cmd/...@latest
 ```sh
 tgd "$URL"                            # 沿用下载文件名，扩展名改为 .gif
 xgd "$URL" 小猫                       # 输出到当前目录的小猫.gif
-tgd --preset small "$URL" 小猫小图
-tgd --fps 12 --width 320 "$URL" 小猫320.gif
-tgd --max-size 512kb "$URL" 小猫表情
+tgd -p small "$URL" 小猫小图
+tgd --fps 12 --size 320 "$URL" 小猫320.gif
+tgd --max-file-size 512kb "$URL" 小猫表情
 ```
 
 要存到已有目录，可以传入 `clips/小猫.gif`。遇到同名文件时，工具会提示换名。每次转换都使用独立的临时下载目录。
 
 | 预设 | 帧率 | 宽度 |
 | --- | ---: | ---: |
-| `default` | 10 fps | 240 像素 |
-| `small` | 8 fps | 160 像素 |
-| `smooth` | 15 fps | 480 像素 |
+| `small` | 15 fps | 240 像素 |
+| `default` | 15 fps | 360 像素 |
+| `large` | 15 fps | 480 像素 |
 
-`--fps` 和 `--width` 可以单独覆盖预设中的帧率和宽度，高度随视频原始比例缩放。
+用 `-p` 或 `--preset` 选择预设。`--fps` 覆盖预设帧率，最低 10 fps。`--size` 和 `--width` 都可以覆盖预设宽度，单位为像素，最低 240 px，高度等比缩放。
 
 ### 进度和帮助
 
@@ -55,13 +55,13 @@ tgd --max-size 512kb "$URL" 小猫表情
 gif_path=$(tgd --quiet "$URL")
 ```
 
-运行 `tgd help`、`xgd --help`，或直接输入 `tgd`、`xgd` 都能查看帮助。像 `tgd --width 320` 这样缺少视频链接的命令会显示帮助，并以非零状态退出。中文环境显示简体中文帮助和运行提示，其他语言环境使用英文。
+运行 `tgd help`、`xgd --help`，或直接输入 `tgd`、`xgd` 都能查看帮助。像 `tgd --size 320` 这样缺少视频链接的命令会显示帮助，并以非零状态退出。中文环境显示简体中文帮助和运行提示，其他语言环境使用英文。
 
 ## 大小提醒
 
 微信表情的默认提醒值为 1 MB，实际能否发送以当前微信客户端为准。GIF 超过提醒值时会保留文件，转换仍算成功。恰好等于提醒值时不会提醒。[默认值依据](docs/superpowers/specs/2026-11-28-tgd-cli-design.md#微信表情大小提醒)
 
-| `--max-size` 的值 | 字节数 |
+| `--max-file-size` 的值 | 字节数 |
 | --- | ---: |
 | `1k`、`1K`、`1kb`、`1KB` | 1024 |
 | `1m`、`1M`、`1mb`、`1MB` | 1048576 |

@@ -81,10 +81,12 @@ func (l language) parseOptions(args []string) (options, error) {
 	flags := flag.NewFlagSet("tgd", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&opts.preset, "preset", "default", "")
+	flags.StringVar(&opts.preset, "p", "default", "")
 	flags.BoolVar(&opts.quiet, "quiet", false, "")
 	fps := flags.Int("fps", 0, "")
 	width := flags.Int("width", 0, "")
-	flags.Func("max-size", "", func(value string) error {
+	flags.IntVar(width, "size", 0, "")
+	flags.Func("max-file-size", "", func(value string) error {
 		var err error
 		opts.maxSize, err = l.parseSize(value)
 		opts.customSize = true
@@ -93,26 +95,30 @@ func (l language) parseOptions(args []string) (options, error) {
 	if err := flags.Parse(args); err != nil {
 		return opts, err
 	}
+	opts.fps = 15
 	switch opts.preset {
 	case "default":
-		opts.fps, opts.width = 10, 240
+		opts.width = 360
 	case "small":
-		opts.fps, opts.width = 8, 160
-	case "smooth":
-		opts.fps, opts.width = 15, 480
+		opts.width = 240
+	case "large":
+		opts.width = 480
 	default:
-		return opts, fmt.Errorf(l.text("unknown preset %q (choose default, small or smooth)", "未知预设 %q，可用 default、small 或 smooth"), opts.preset)
+		return opts, fmt.Errorf(l.text("unknown preset %q (choose small, default or large)", "未知预设 %q，可用 small、default 或 large"), opts.preset)
 	}
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "fps":
 			opts.fps = *fps
-		case "width":
+		case "size", "width":
 			opts.width = *width
 		}
 	})
-	if opts.fps <= 0 || opts.width <= 0 {
-		return opts, errors.New(l.text("--fps and --width must be positive integers", "--fps 和 --width 需要正整数"))
+	if opts.fps < 10 {
+		return opts, errors.New(l.text("--fps must be at least 10", "--fps 最低为 10"))
+	}
+	if opts.width < 240 {
+		return opts, errors.New(l.text("--size and --width must be at least 240 px", "--size 和 --width 最低为 240 px"))
 	}
 	if flags.NArg() < 1 || flags.NArg() > 2 {
 		return opts, errors.New(l.text("expected one video URL and an optional filename", "请输入一个视频 URL，后面可跟一个文件名"))
@@ -177,6 +183,6 @@ func (opts options) warnSize(w io.Writer, size int64) {
 		if opts.customSize {
 			label = opts.text("custom size limit", "自定义提醒值")
 		}
-		fmt.Fprintf(w, opts.text("Warning: saved GIF is %s, above the %s of %s. Try --preset small or lower --fps or --width and use a new filename.\n", "提醒：GIF 已保存。文件大小为 %s，超过%s %s。可尝试 --preset small，或调低 --fps、--width 后换名重试。\n"), opts.formatSize(size), label, opts.formatSize(opts.maxSize))
+		fmt.Fprintf(w, opts.text("Warning: saved GIF is %s, above the %s of %s. Try --preset small or lower --fps or --size and use a new filename.\n", "提醒：GIF 已保存。文件大小为 %s，超过%s %s。可尝试 --preset small，或调低 --fps、--size 后换名重试。\n"), opts.formatSize(size), label, opts.formatSize(opts.maxSize))
 	}
 }

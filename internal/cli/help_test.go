@@ -47,7 +47,7 @@ func TestHelpAndMissingArguments(t *testing.T) {
 						t.Fatal("invalid invocation wrote to stdout")
 					}
 				}
-				for _, section := range []string{lang.text("Usage", "用法"), name + " setup", "--max-size", "--quiet"} {
+				for _, section := range []string{lang.text("Usage", "用法"), name + " setup", "-p, --preset", "large (15 fps / 480 px)", "--size", "--max-file-size", "--quiet"} {
 					if !strings.Contains(help, section) {
 						t.Fatalf("%s %v: missing %q in %s", name, args, section, help)
 					}
