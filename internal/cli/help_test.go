@@ -35,7 +35,7 @@ func TestHelpAndMissingArguments(t *testing.T) {
 			c := command{name, lang}
 			for _, args := range [][]string{nil, {"help"}, {"--help"}, {"-h"}, {"setup", "--help"}, {"--fps", "12"}, {"--width"}} {
 				var out, diag bytes.Buffer
-				err := c.run(context.Background(), args, &out, &diag)
+				err := c.run(context.Background(), args, nil, &out, &diag)
 				wantError := len(args) > 0 && (args[0] == "--fps" || args[0] == "--width")
 				if (err != nil) != wantError {
 					t.Fatalf("%s %v: %v", name, args, err)
@@ -47,7 +47,7 @@ func TestHelpAndMissingArguments(t *testing.T) {
 						t.Fatal("invalid invocation wrote to stdout")
 					}
 				}
-				for _, section := range []string{lang.text("Usage", "用法"), name + " setup", "-p, --preset", "large (15 fps / 480 px)", "--size", "--max-file-size", "--quiet"} {
+				for _, section := range []string{lang.text("Usage", "用法"), name + " setup", "-p, --preset", "large (15 fps / 480 px)", "--size", "--max-file-size", "--try", "--quiet"} {
 					if !strings.Contains(help, section) {
 						t.Fatalf("%s %v: missing %q in %s", name, args, section, help)
 					}

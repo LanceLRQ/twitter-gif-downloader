@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,16 +14,81 @@ import (
 	"strings"
 )
 
-func convert(ctx context.Context, opts options, stderr io.Writer, p *progress) (string, int64, error) {
+type downloadedVideo struct {
+	Filepath string
+	Duration float64
+}
+
+func convert(ctx context.Context, opts options, stdin io.Reader, stdout, stderr io.Writer, p *progress) (resultErr error) {
 	work, err := os.MkdirTemp("", "tgd-*")
 	if err != nil {
-		return "", 0, fmt.Errorf(opts.text("create temporary directory: %w", "创建下载目录失败：%w"), err)
+		return fmt.Errorf(opts.text("create temporary directory: %w", "创建下载目录失败：%w"), err)
 	}
-	defer os.RemoveAll(work)
+	defer func() {
+		if err := os.RemoveAll(work); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf(opts.text("clean temporary directory: %w", "清理临时目录失败：%w"), err))
+		}
+	}()
 
+	videos, err := downloadVideos(ctx, opts, work, stderr, p)
+	if err != nil {
+		return err
+	}
+	names := make([]string, len(videos))
+	for i, video := range videos {
+		name := opts.name
+		if name == "" {
+			base := filepath.Base(video.Filepath)
+			name = strings.TrimSuffix(base, filepath.Ext(base)) + ".gif"
+		} else if !strings.EqualFold(filepath.Ext(name), ".gif") {
+			name += ".gif"
+		}
+		if len(videos) > 1 {
+			ext := filepath.Ext(name)
+			name = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(name, ext), i+1, ext)
+		}
+		if _, err := os.Lstat(name); err == nil {
+			return opts.outputExists(name)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf(opts.text("check output file: %w", "检查目标文件失败：%w"), err)
+		}
+		names[i] = name
+	}
+
+	var input *bufio.Scanner
+	if opts.try {
+		input = bufio.NewScanner(stdin)
+	}
+	for i, video := range videos {
+		name := names[i]
+		tempBase := filepath.Join(work, fmt.Sprintf("result-%d", i+1))
+		encoded := tempBase + ".gif"
+		fmt.Fprintln(p.out, opts.text("[3/4] Encoding GIF", "[3/4] 转换 GIF"))
+		if opts.try {
+			encoded, err = comparePresets(ctx, opts, video, tempBase, name, input, stderr, p)
+		} else {
+			err = encodeGIF(ctx, opts, video, encoded, stderr, p)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(p.out, opts.text("[4/4] Saving %s\n", "[4/4] 保存 %s\n"), name)
+		size, err := saveGIF(ctx, opts, encoded, name)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(p.out, opts.text("Saved %s\n", "已保存，共 %s\n"), opts.formatSize(size))
+		opts.warnSize(stderr, size)
+		if _, err := fmt.Fprintln(stdout, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func downloadVideos(ctx context.Context, opts options, work string, stderr io.Writer, p *progress) ([]downloadedVideo, error) {
 	fmt.Fprintln(p.out, opts.text("[2/4] Downloading video", "[2/4] 下载视频"))
-	args := []string{"--ignore-config", "--no-playlist",
-		"--playlist-items", "1", "--match-filters", "!playlist_index",
+	args := []string{"--ignore-config", "--yes-playlist",
 		"--no-simulate", "--paths", "download", "--print", "after_move:file:%(.{filepath,duration})j"}
 	if p.live {
 		args = append(args, "--progress", "--newline", "--progress-template", "download:bytes:%(progress._percent_str)s|%(progress.downloaded_bytes)s B  %(progress._speed_str)s")
@@ -30,55 +96,44 @@ func convert(ctx context.Context, opts options, stderr io.Writer, p *progress) (
 	download := exec.CommandContext(ctx, "yt-dlp", append(args, "--", opts.url)...)
 	download.Dir = work
 	download.Stderr = stderr
-	var metadata string
-	err = runLines(download, func(line string) {
+	var metadata []string
+	err := runLines(download, func(line string) {
 		if value, ok := strings.CutPrefix(line, "file:"); ok {
-			metadata = value
+			metadata = append(metadata, value)
+			p.endLine()
 		} else if value, ok := strings.CutPrefix(line, "bytes:"); ok {
 			p.downloadLine(value)
 		}
 	})
 	p.endLine()
 	if err != nil {
-		return "", 0, fmt.Errorf(opts.text("download failed: %w", "下载失败：%w"), err)
+		return nil, fmt.Errorf(opts.text("download failed: %w", "下载失败：%w"), err)
 	}
-	if metadata == "" {
-		return "", 0, errors.New(opts.text("no video downloaded; provide a single video URL", "未下载到单个视频，请提供单个视频链接"))
+	if len(metadata) == 0 {
+		return nil, errors.New(opts.text("no videos downloaded", "未下载到视频"))
 	}
-	var media struct {
-		Filepath string
-		Duration float64
+	videos := make([]downloadedVideo, len(metadata))
+	for i, value := range metadata {
+		video := &videos[i]
+		if err := json.Unmarshal([]byte(value), video); err != nil || video.Filepath == "" {
+			return nil, errors.New(opts.text("could not read the video path from yt-dlp", "下载失败：无法读取 yt-dlp 返回的视频文件路径"))
+		}
+		if !filepath.IsAbs(video.Filepath) {
+			video.Filepath = filepath.Join(work, video.Filepath)
+		}
 	}
-	if err := json.Unmarshal([]byte(metadata), &media); err != nil || media.Filepath == "" {
-		return "", 0, errors.New(opts.text("could not read the video path from yt-dlp", "下载失败：无法读取 yt-dlp 返回的视频文件路径"))
-	}
-	source := media.Filepath
-	if !filepath.IsAbs(source) {
-		source = filepath.Join(work, source)
-	}
-	name := opts.name
-	if name == "" {
-		base := filepath.Base(source)
-		name = strings.TrimSuffix(base, filepath.Ext(base)) + ".gif"
-	} else if !strings.EqualFold(filepath.Ext(name), ".gif") {
-		name += ".gif"
-	}
-	exists := fmt.Errorf(opts.text("output %q already exists; choose a different filename", "目标文件 %q 已存在，请换一个文件名"), name)
-	if _, err := os.Lstat(name); err == nil {
-		return "", 0, exists
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", 0, fmt.Errorf(opts.text("check output file: %w", "检查目标文件失败：%w"), err)
-	}
+	return videos, nil
+}
 
-	encoded := filepath.Join(work, "result.gif")
+func encodeGIF(ctx context.Context, opts options, media downloadedVideo, encoded string, stderr io.Writer, p *progress) error {
 	filter := fmt.Sprintf("fps=%d,scale=%d:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", opts.fps, opts.width)
-	fmt.Fprintln(p.out, opts.text("[3/4] Encoding GIF", "[3/4] 转换 GIF"))
-	args = []string{"-nostdin", "-v", "error", "-i", source, "-map", "0:v:0", "-vf", filter}
+	args := []string{"-nostdin", "-v", "error", "-i", media.Filepath, "-map", "0:v:0", "-vf", filter}
 	if p.live {
 		args = append(args, "-nostats", "-progress", "pipe:1")
 	}
 	encode := exec.CommandContext(ctx, "ffmpeg", append(args, encoded)...)
 	encode.Stderr = stderr
+	var err error
 	if p.live {
 		err = runLines(encode, func(line string) {
 			if value, ok := strings.CutPrefix(line, "out_time_us="); ok {
@@ -101,27 +156,82 @@ func convert(ctx context.Context, opts options, stderr io.Writer, p *progress) (
 		err = encode.Run()
 	}
 	if err != nil {
-		return "", 0, fmt.Errorf(opts.text("GIF encoding failed: %w", "GIF 转码失败：%w"), err)
+		return fmt.Errorf(opts.text("GIF encoding failed: %w", "GIF 转码失败：%w"), err)
+	}
+	return nil
+}
+
+func comparePresets(ctx context.Context, opts options, video downloadedVideo, tempBase, name string, input *bufio.Scanner, stderr io.Writer, p *progress) (string, error) {
+	var candidates [len(presets)]string
+	var sizes [len(presets)]int64
+	opts.fps = presetFPS
+	for i, preset := range presets {
+		path := tempBase + "-" + preset.name + ".gif"
+		opts.width = preset.width
+		if err := encodeGIF(ctx, opts, video, path, stderr, p); err != nil {
+			return "", err
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", fmt.Errorf(opts.text("read GIF size: %w", "读取 GIF 大小失败：%w"), err)
+		}
+		candidates[i], sizes[i] = path, info.Size()
 	}
 
-	fmt.Fprintf(p.out, opts.text("[4/4] Saving %s\n", "[4/4] 保存 %s\n"), name)
+	fmt.Fprintf(stderr, opts.text("Choose a preset for %s\n", "为 %s 选择预设\n"), name)
+	for i, preset := range presets {
+		fmt.Fprintf(stderr, opts.text("  %d. %s · %d fps · width %d px · %s\n", "  %d. %s · %d fps · 宽 %d px · %s\n"),
+			i+1, preset.name, presetFPS, preset.width, opts.formatSize(sizes[i]))
+	}
+	for {
+		fmt.Fprintln(stderr, opts.text("Enter 1, 2 or 3 to save, or q to cancel.", "输入 1、2 或 3 保存，输入 q 取消。"))
+		// 等待输入时也允许 Ctrl+C 结束程序并清理临时目录。
+		scanned := make(chan bool, 1)
+		go func() { scanned <- input.Scan() }()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case ok := <-scanned:
+			if !ok {
+				if err := input.Err(); err != nil {
+					return "", fmt.Errorf(opts.text("read preset choice: %w", "读取预设选择失败：%w"), err)
+				}
+				return "", errors.New(opts.text("no preset selected", "未选择预设"))
+			}
+		}
+		choice := strings.TrimSpace(input.Text())
+		if strings.EqualFold(choice, "q") {
+			return "", errors.New(opts.text("selection canceled", "已取消选择"))
+		}
+		if number, err := strconv.Atoi(choice); err == nil && number >= 1 && number <= len(candidates) {
+			return candidates[number-1], nil
+		}
+		fmt.Fprintln(stderr, opts.text("Invalid choice.", "选择无效。"))
+	}
+}
+
+func saveGIF(ctx context.Context, opts options, encoded, name string) (int64, error) {
 	file, err := os.Open(encoded)
 	if err != nil {
-		return "", 0, fmt.Errorf(opts.text("read encoded GIF: %w", "读取转码结果失败：%w"), err)
+		return 0, fmt.Errorf(opts.text("read encoded GIF: %w", "读取转码结果失败：%w"), err)
 	}
 	defer file.Close()
 	// 临时目录与目标目录可能位于不同磁盘。排他创建，保留转码期间出现的同名文件。
 	dest, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
 	if errors.Is(err, os.ErrExist) {
-		return "", 0, exists
+		return 0, opts.outputExists(name)
 	}
 	if err != nil {
-		return "", 0, fmt.Errorf(opts.text("create output file: %w", "创建目标文件失败：%w"), err)
+		return 0, fmt.Errorf(opts.text("create output file: %w", "创建目标文件失败：%w"), err)
 	}
 	size, copyErr := io.Copy(dest, file)
 	if err := errors.Join(copyErr, dest.Close(), ctx.Err()); err != nil {
 		os.Remove(name)
-		return "", 0, fmt.Errorf(opts.text("write GIF: %w", "写入 GIF 失败：%w"), err)
+		return 0, fmt.Errorf(opts.text("write GIF: %w", "写入 GIF 失败：%w"), err)
 	}
-	return name, size, nil
+	return size, nil
+}
+
+func (l language) outputExists(name string) error {
+	return fmt.Errorf(l.text("output %q already exists; choose a different filename", "目标文件 %q 已存在，请换一个文件名"), name)
 }

@@ -18,17 +18,24 @@ type options struct {
 	language
 	url, name  string
 	preset     string
-	quiet      bool
+	quiet, try bool
 	fps, width int
 	maxSize    int64
 	customSize bool
 }
 
+const presetFPS = 15
+
+var presets = [...]struct {
+	name  string
+	width int
+}{{"small", 240}, {"default", 360}, {"large", 480}}
+
 // Main runs the CLI under the name of the installed command.
 func Main(name string) {
 	c := command{name, detectLanguage()}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := c.run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	err := c.run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
@@ -36,7 +43,7 @@ func Main(name string) {
 	}
 }
 
-func (c command) run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func (c command) run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 2 && args[0] == "setup" && (args[1] == "--help" || args[1] == "-h") {
 		args = args[1:]
 	}
@@ -61,19 +68,14 @@ func (c command) run(ctx context.Context, args []string, stdout, stderr io.Write
 		return err
 	}
 	p := newProgress(stderr, opts.quiet)
-	fmt.Fprintf(p.out, c.text("Preset %s · %d fps · width %d px · size warning at %d bytes\n", "预设 %s · %d fps · 宽 %d px · 提醒值 %d 字节\n"), opts.preset, opts.fps, opts.width, opts.maxSize)
+	if !opts.try {
+		fmt.Fprintf(p.out, c.text("Preset %s · %d fps · width %d px · size warning at %d bytes\n", "预设 %s · %d fps · 宽 %d px · 提醒值 %d 字节\n"), opts.preset, opts.fps, opts.width, opts.maxSize)
+	}
 	fmt.Fprintln(p.out, c.text("[1/4] Checking dependencies", "[1/4] 检查依赖"))
 	if err := c.checkTools(ctx, io.Discard, stderr); err != nil {
 		return err
 	}
-	path, size, err := convert(ctx, opts, stderr, p)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(p.out, c.text("Saved %s\n", "已保存，共 %s\n"), c.formatSize(size))
-	opts.warnSize(stderr, size)
-	_, err = fmt.Fprintln(stdout, path)
-	return err
+	return convert(ctx, opts, stdin, stdout, stderr, p)
 }
 
 func (l language) parseOptions(args []string) (options, error) {
@@ -83,6 +85,7 @@ func (l language) parseOptions(args []string) (options, error) {
 	flags.StringVar(&opts.preset, "preset", "default", "")
 	flags.StringVar(&opts.preset, "p", "default", "")
 	flags.BoolVar(&opts.quiet, "quiet", false, "")
+	flags.BoolVar(&opts.try, "try", false, "")
 	fps := flags.Int("fps", 0, "")
 	width := flags.Int("width", 0, "")
 	flags.IntVar(width, "size", 0, "")
@@ -95,15 +98,14 @@ func (l language) parseOptions(args []string) (options, error) {
 	if err := flags.Parse(args); err != nil {
 		return opts, err
 	}
-	opts.fps = 15
-	switch opts.preset {
-	case "default":
-		opts.width = 360
-	case "small":
-		opts.width = 240
-	case "large":
-		opts.width = 480
-	default:
+	opts.fps = presetFPS
+	for _, preset := range presets {
+		if preset.name == opts.preset {
+			opts.width = preset.width
+			break
+		}
+	}
+	if opts.width == 0 {
 		return opts, fmt.Errorf(l.text("unknown preset %q (choose small, default or large)", "未知预设 %q，可用 small、default 或 large"), opts.preset)
 	}
 	flags.Visit(func(f *flag.Flag) {

@@ -116,7 +116,7 @@ func TestSavedSize(t *testing.T) {
 func TestSetupMissingReportsBoth(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	var stdout, stderr bytes.Buffer
-	err := (command{"tgd", chinese}).run(context.Background(), []string{"setup"}, &stdout, &stderr)
+	err := (command{"tgd", chinese}).run(context.Background(), []string{"setup"}, nil, &stdout, &stderr)
 	if err == nil || !strings.Contains(stderr.String(), "yt-dlp") || !strings.Contains(stderr.String(), "ffmpeg") {
 		t.Fatalf("missing dependencies: %v, %s", err, &stderr)
 	}
@@ -139,7 +139,7 @@ func TestLocalVideo(t *testing.T) {
 	url := server.URL + "/sample.mp4"
 	target := filepath.Join(dir, "小猫 v2.1.GIF")
 	var stdout, stderr bytes.Buffer
-	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--max-file-size", "1", url, target}, &stdout, &stderr); err != nil {
+	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--max-file-size", "1", url, target}, nil, &stdout, &stderr); err != nil {
 		t.Fatalf("convert: %v, %s", err, &stderr)
 	}
 	data, err := os.ReadFile(target)
@@ -171,7 +171,7 @@ func TestLocalVideo(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	quietTarget := filepath.Join(dir, "quiet.gif")
-	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--quiet", "-p", "large", "--size", "320", "--fps", "10", "--max-file-size", "1K", url, quietTarget}, &stdout, &stderr); err != nil {
+	if err := (command{"tgd", chinese}).run(context.Background(), []string{"--quiet", "-p", "large", "--size", "320", "--fps", "10", "--max-file-size", "1K", url, quietTarget}, nil, &stdout, &stderr); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(stderr.String(), "[1/4]") || !strings.Contains(stderr.String(), "自定义提醒值 "+chinese.formatSize(1024)) || strings.TrimSpace(stdout.String()) != quietTarget {
@@ -188,11 +188,97 @@ func TestLocalVideo(t *testing.T) {
 	if framesOverride.Config.Width != 320 || framesOverride.Config.Height != 180 || len(framesOverride.Image) != 10 {
 		t.Fatalf("GIF with overrides: %dx%d, %d frames", framesOverride.Config.Width, framesOverride.Config.Height, len(framesOverride.Image))
 	}
-	if err := (command{"tgd", chinese}).run(context.Background(), []string{url, target}, &stdout, &stderr); err == nil {
+	if err := (command{"tgd", chinese}).run(context.Background(), []string{url, target}, nil, &stdout, &stderr); err == nil {
 		t.Fatal("overwrote existing target")
 	}
 	after, err := os.ReadFile(target)
 	if err != nil || !bytes.Equal(data, after) {
 		t.Fatal("existing GIF changed")
+	}
+}
+
+func TestLocalMultiVideo(t *testing.T) {
+	for _, tool := range []string{"yt-dlp", "ffmpeg"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s unavailable", tool)
+		}
+	}
+	dir := t.TempDir()
+	for _, fixture := range []struct{ name, size string }{{"z.mp4", "160x90"}, {"a.mp4", "160x120"}} {
+		video := filepath.Join(dir, fixture.name)
+		if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+			"testsrc2=size="+fixture.size+":rate=10:duration=0.4", "-c:v", "mpeg4", video).CombinedOutput(); err != nil {
+			t.Fatalf("fixture: %v, %s", err, out)
+		}
+	}
+	html := []byte(`<!doctype html><video src="/z.mp4"></video><video src="/a.mp4"></video>`)
+	if err := os.WriteFile(filepath.Join(dir, "videos.html"), html, 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer server.Close()
+	url := server.URL + "/videos.html"
+
+	for _, tc := range []struct {
+		name      string
+		flags     []string
+		input     string
+		wantError string
+		sizes     [][2]int
+	}{
+		{name: "batch", flags: []string{"-p", "small"}, sizes: [][2]int{{240, 135}, {240, 180}}},
+		{name: "try", flags: []string{"--try", "--quiet", "-p", "small", "--size", "320", "--fps", "10"}, input: "9\n3\n2", sizes: [][2]int{{480, 270}, {360, 270}}},
+		{name: "cancel", flags: []string{"--try"}, input: "q\n", wantError: "已取消选择"},
+		{name: "eof", flags: []string{"--try"}, input: "1\n", wantError: "未选择预设", sizes: [][2]int{{240, 135}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+				t.Setenv(key, work)
+			}
+			target := filepath.Join(dir, tc.name+".gif")
+			args := append(tc.flags, url, target)
+			var stdout, stderr bytes.Buffer
+			err := (command{"tgd", chinese}).run(context.Background(), args, strings.NewReader(tc.input), &stdout, &stderr)
+			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("convert: %v, %s", err, &stderr)
+			}
+			var wantPaths strings.Builder
+			for i, size := range tc.sizes {
+				path := filepath.Join(dir, fmt.Sprintf("%s-%d.gif", tc.name, i+1))
+				fmt.Fprintln(&wantPaths, path)
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				config, err := gif.DecodeConfig(bytes.NewReader(data))
+				if err != nil || config.Width != size[0] || config.Height != size[1] {
+					t.Fatalf("%s: GIF = %+v, %v", path, config, err)
+				}
+				if tc.name == "try" && !strings.Contains(stderr.String(), chinese.formatSize(int64(len(data)))) {
+					t.Fatalf("missing actual size for %s: %s", path, &stderr)
+				}
+			}
+			if got := stdout.String(); got != wantPaths.String() {
+				t.Fatalf("paths = %q, want %q", got, wantPaths.String())
+			}
+			if files, err := filepath.Glob(filepath.Join(dir, tc.name+"*.gif")); err != nil || len(files) != len(tc.sizes) {
+				t.Fatalf("unexpected GIFs: %v, %v", files, err)
+			}
+			if entries, err := os.ReadDir(work); err != nil || len(entries) != 0 {
+				t.Fatalf("temporary directory not empty: %v, %v", entries, err)
+			}
+			if tc.name == "try" {
+				log := stderr.String()
+				for _, row := range []string{"1. small · 15 fps · 宽 240 px", "2. default · 15 fps · 宽 360 px", "3. large · 15 fps · 宽 480 px"} {
+					if strings.Count(log, row) != 2 {
+						t.Fatalf("expected %q for both videos: %s", row, log)
+					}
+				}
+				if strings.Contains(log, "[1/4]") || !strings.Contains(log, "选择无效") {
+					t.Fatalf("quiet selection: %s", log)
+				}
+			}
+		})
 	}
 }

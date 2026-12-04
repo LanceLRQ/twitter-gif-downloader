@@ -25,7 +25,7 @@ To build just the local executable, run `go build -o tgd ./cmd/tgd`.
 
 ## Convert a video
 
-Replace `"$URL"` with a single video link. Put options before the URL and the optional filename after it.
+Replace `"$URL"` with a video link or a post link containing multiple videos. Put options before the URL and the optional filename after it.
 
 ```sh
 tgd "$URL"                            # Use the downloaded video's name
@@ -33,9 +33,10 @@ xgd "$URL" cat                        # Save cat.gif in the current directory
 tgd -p small "$URL" cat-small
 tgd --fps 12 --size 320 "$URL" cat-320.gif
 tgd --max-file-size 512kb "$URL" cat-sticker
+tgd --try "$URL" cat
 ```
 
-You can supply a path to an existing directory, such as `clips/cat.gif`. If the output file already exists, choose another name. Each conversion uses its own temporary download directory.
+You can supply a path to an existing directory, such as `clips/cat.gif`. If the link contains multiple videos, they download in order and the GIFs are numbered, for example `cat-1.gif` and `cat-2.gif`. If the output file already exists, choose another name.
 
 | Preset | Frames per second | Width |
 | --- | ---: | ---: |
@@ -45,14 +46,16 @@ You can supply a path to an existing directory, such as `clips/cat.gif`. If the 
 
 Use `-p` or `--preset` to select a preset. `--fps` overrides the frame rate (minimum 10 fps), and `--size` or `--width` overrides the width in pixels (minimum 240 px). The height follows the video's aspect ratio.
 
+`--try` uses the three preset settings above and lists the frame rate, width, and actual file size for each GIF. Enter `1`, `2`, or `3` to save one GIF for each video. Enter `q` or press Ctrl+C to stop. Saved GIFs are kept, and the temporary downloads and candidates are cleaned up when the command exits.
+
 ### Progress and help
 
 On startup, `tgd` prints the preset, frame rate, width and size limit. It then shows which step is running: checking dependencies, downloading, encoding or saving. In a terminal, the download shows the bytes received and transfer speed. When the total is known, a bar shows the percentage. During encoding, FFmpeg reports the video time processed. If yt-dlp provides a duration, you also get an encoding percentage.
 
-Progress goes to standard error. Redirecting it to a file gives you the steps without animated bars. `--quiet` hides routine progress while keeping errors and size warnings. On success, standard output contains only the GIF path, so you can capture it in a script:
+Progress goes to standard error. Redirecting it to a file gives you the steps without animated bars. `--quiet` hides routine progress while keeping selection prompts, errors, and size warnings. Standard output lists one path per saved GIF, so you can capture the paths in a script:
 
 ```sh
-gif_path=$(tgd --quiet "$URL")
+gif_paths=$(tgd --quiet "$URL")
 ```
 
 Run `tgd help`, `xgd --help` or either command with no arguments to see usage. An incomplete command such as `tgd --size 320` prints help and exits with an error. Chinese locales get Simplified Chinese help and status messages. Other locales get English.
