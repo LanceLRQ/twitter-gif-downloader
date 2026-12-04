@@ -68,27 +68,36 @@ func TestPresetOverrides(t *testing.T) {
 }
 
 func TestSizeWarning(t *testing.T) {
-	for _, custom := range []bool{false, true} {
-		for _, size := range []int64{1048575, 1048576, 1048577} {
-			var output bytes.Buffer
-			opts := options{language: chinese, maxSize: 1048576, customSize: custom}
-			opts.warnSize(&output, size)
-			if size <= 1048576 {
-				if output.Len() != 0 {
-					t.Errorf("unexpected warning at %d: %s", size, &output)
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		limit int64
+		label string
+	}{
+		{"default", nil, 10485760, "微信表情建议值"},
+		{"custom", []string{"--max-file-size", "1MB"}, 1048576, "自定义提醒值"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, err := chinese.parseOptions(append(tc.flags, "https://example.org/video"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, size := range []int64{tc.limit - 1, tc.limit, tc.limit + 1} {
+				var output bytes.Buffer
+				opts.warnSize(&output, size)
+				if size <= tc.limit {
+					if output.Len() != 0 {
+						t.Errorf("unexpected warning at %d: %s", size, &output)
+					}
+					continue
 				}
-				continue
-			}
-			label := "微信表情建议值"
-			if custom {
-				label = "自定义提醒值"
-			}
-			for _, part := range []string{label, "1048576", "1048577"} {
-				if !strings.Contains(output.String(), part) {
-					t.Errorf("missing %q in %q", part, output.String())
+				for _, part := range []string{tc.label, fmt.Sprint(tc.limit), fmt.Sprint(size)} {
+					if !strings.Contains(output.String(), part) {
+						t.Errorf("missing %q in %q", part, output.String())
+					}
 				}
 			}
-		}
+		})
 	}
 }
 

@@ -62,8 +62,8 @@ Options:
   -p, --preset NAME     small (15 fps / 240 px), default (15 fps / 360 px), large (15 fps / 480 px)
   --fps N               Override the frame rate (minimum 10 fps)
   --size N, --width N   Override the width (minimum 240 px) and preserve the aspect ratio
-  --max-file-size SIZE  Warn above this file size (default 1 MB). Use bytes, B, K/KB or M/MB.
-                        Units are case-insensitive and use 1024, e.g. 512k, 1MB or 1048576.
+  --max-file-size SIZE  Warn above this file size (default 10 MB). Use bytes, B, K/KB or M/MB.
+                        Units are case-insensitive and use 1024, e.g. 512k, 10MB or 10485760.
   --try                 Compare all three original presets and choose one GIF per video
   --quiet               Hide settings and progress. Keep prompts, errors and size warnings.
   -h, --help            Show this help
@@ -81,8 +81,8 @@ Multiple GIFs get numbered suffixes in video order. Existing files are kept.
   -p, --preset NAME     small (15 fps / 240 px)、default (15 fps / 360 px)、large (15 fps / 480 px)
   --fps N               覆盖预设帧率，最低 10 fps
   --size N, --width N   覆盖预设宽度，最低 240 px，高度等比缩放
-  --max-file-size SIZE  文件超过此大小时提醒，默认 1 MB。纯数字按字节，支持 B、K/KB、M/MB，
-                        大小写均可，按 1024 进位。例如 512k、1MB、1048576。
+  --max-file-size SIZE  文件超过此大小时提醒，默认 10 MB。纯数字按字节，支持 B、K/KB、M/MB，
+                        大小写均可，按 1024 进位。例如 512k、10MB、10485760。
   --try                 比较三档原始预设的文件大小，每个视频选一档保存
   --quiet               隐藏参数和进度，保留选择提示、错误和大小提醒
   -h, --help            查看帮助

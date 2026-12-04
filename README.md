@@ -62,7 +62,7 @@ Run `tgd help`, `xgd --help` or either command with no arguments to see usage. A
 
 ## GIF size warnings
 
-The default warning threshold for a WeChat sticker is 1 MB. Whether a GIF can be sent depends on the client. If the GIF exceeds the threshold, `tgd` prints a warning, keeps the file and exits successfully. A file exactly at the threshold passes. [Background on the default](docs/superpowers/specs/2026-11-28-tgd-cli-design.md#微信表情大小提醒)
+`tgd` uses a default warning threshold of 10 MB (10485760 bytes) for WeChat stickers. Whether a GIF can be sent depends on the client. If the GIF exceeds the threshold, `tgd` prints a warning, keeps the file and exits successfully. A file exactly at the threshold passes.
 
 | `--max-file-size` | Bytes |
 | --- | ---: |

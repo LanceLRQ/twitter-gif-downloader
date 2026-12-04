@@ -79,7 +79,7 @@ func (c command) run(ctx context.Context, args []string, stdin io.Reader, stdout
 }
 
 func (l language) parseOptions(args []string) (options, error) {
-	opts := options{language: l, maxSize: 1 << 20}
+	opts := options{language: l, maxSize: 10 << 20}
 	flags := flag.NewFlagSet("tgd", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&opts.preset, "preset", "default", "")
